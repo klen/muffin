@@ -52,11 +52,13 @@ jobs:
               | sed -n 's/.* from \([^ ]*\) to \([^ ]*\).*/\1 \2/p')
             old=${pair%% *}
             new=${pair##* }
-            if [ -z "$pair" ]; then
+            oldMajor=$(printf '%s' "$old" | grep -oE '[0-9]+' | head -1)
+            newMajor=$(printf '%s' "$new" | grep -oE '[0-9]+' | head -1)
+            if [ -z "$pair" ] || [ -z "$oldMajor" ] || [ -z "$newMajor" ]; then
               echo "Cannot tell the update type of PR #$pr; leaving it for review."
               exit 0
             fi
-            if [ "${old%%[!0-9]*}" != "${new%%[!0-9]*}" ]; then
+            if [ "$oldMajor" != "$newMajor" ]; then
               echo "PR #$pr has a major update; leaving it for review."
               exit 0
             fi
