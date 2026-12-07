@@ -1,14 +1,13 @@
 name: dependabot
 
-# Policy: patch/minor updates (security fixes included) merge automatically once the
-# `tests` workflow is green. Major updates stay open for manual review.
+# Policy: Dependabot PRs merge automatically once the `tests` workflow is green, except
+# semver-major updates, which stay open for manual review.
 #
-# pull_request_target is required: Dependabot-triggered `pull_request` runs get a
-# read-only GITHUB_TOKEN. This job never checks out PR code - it only labels the PR;
-# the merge itself runs from `workflow_run`, after `tests` succeeds.
+# The update type is read from the tested commit itself (Dependabot's "update-type:"
+# trailer, or the versions in the PR title), so everything runs from `workflow_run`.
+# A `pull_request_target` job would be needed only to set a label, and those runs fail at
+# startup for Dependabot PRs (conclusion `startup_failure`, no jobs, no logs).
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review]
   workflow_run:
     workflows: [tests]
     types: [completed]
@@ -19,30 +18,15 @@ permissions:
   actions: read
 
 jobs:
-  classify:
-    if: github.event_name == 'pull_request_target' && github.event.pull_request.user.login == 'dependabot[bot]'
-    runs-on: ubuntu-latest
-    steps:
-      - id: metadata
-        uses: dependabot/fetch-metadata@v3
-      - name: Mark non-major updates for auto-merge
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
-        run: |
-          if [ "${{ steps.metadata.outputs.update-type }}" = "version-update:semver-major" ]; then
-            gh pr edit "$PR_URL" --remove-label automerge >/dev/null 2>&1 || true
-          else
-            gh pr edit "$PR_URL" --add-label automerge
-          fi
-
   merge:
+    concurrency:
+      group: dependabot-merge
+      cancel-in-progress: false
     if: >-
-      github.event_name == 'workflow_run'
-      && github.event.workflow_run.event == 'pull_request'
+      github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - name: Merge marked dependabot PR for the tested commit
+      - name: Merge dependabot PR for the tested commit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -55,9 +39,27 @@ jobs:
             echo "No open Dependabot PR for $SHA; nothing to merge."
             exit 0
           fi
-          if ! gh pr view "$pr" --repo "$REPO" --json labels --jq '.labels[].name' | grep -qx automerge; then
-            echo "PR #$pr is not marked for auto-merge (major); skipping."
+          # Dependabot writes `update-type:` only for direct dependencies; for indirect
+          # ones compare the versions it puts in the PR title ("bump x from A to B").
+          types=$(gh api "repos/$REPO/commits/$SHA" --jq .commit.message \
+            | sed -n 's/^ *update-type: *//p')
+          if echo "$types" | grep -qx "version-update:semver-major"; then
+            echo "PR #$pr has a major update; leaving it for review."
             exit 0
+          fi
+          if [ -z "$types" ]; then
+            pair=$(gh pr view "$pr" --repo "$REPO" --json title --jq .title \
+              | sed -n 's/.* from \([^ ]*\) to \([^ ]*\).*/\1 \2/p')
+            old=${pair%% *}
+            new=${pair##* }
+            if [ -z "$pair" ]; then
+              echo "Cannot tell the update type of PR #$pr; leaving it for review."
+              exit 0
+            fi
+            if [ "${old%%[!0-9]*}" != "${new%%[!0-9]*}" ]; then
+              echo "PR #$pr has a major update; leaving it for review."
+              exit 0
+            fi
           fi
           jobs=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
             --jq '[.jobs[].conclusion] | unique | join(",")')
@@ -65,5 +67,18 @@ jobs:
             echo "Jobs did not pass ($jobs); not merging."
             exit 0
           fi
-          gh pr merge "$pr" --repo "$REPO" --squash --match-head-commit "$SHA"
-          echo "Merged #$pr."
+          # Concurrent merges move the base branch; retry this transient failure.
+          for attempt in 1 2 3 4 5; do
+            if out=$(gh pr merge "$pr" --repo "$REPO" --squash --match-head-commit "$SHA" 2>&1); then
+              echo "Merged #$pr."
+              exit 0
+            fi
+            if ! echo "$out" | grep -q "Base branch was modified"; then
+              echo "$out"
+              exit 1
+            fi
+            echo "Base branch moved (attempt $attempt/5); retrying in 5s."
+            sleep 5
+          done
+          echo "Base branch kept moving; giving up."
+          exit 1
