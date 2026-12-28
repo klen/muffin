@@ -1,3 +1,3 @@
 GitHub Pages of [klen/muffin](https://github.com/klen/muffin.git)
 ===
-Sphinx html documentation of [3404cc8b](https://github.com/klen/muffin/tree/3404cc8b98b25cee86da1f428689755070e0f792)
+Sphinx html documentation of [731865ee](https://github.com/klen/muffin/tree/731865ee91fa9de9010ee82620bc3064dd0bf6ab)
