@@ -40,7 +40,6 @@ class BasePlugin(ABC):
         """Save application and create he plugin's configuration."""
 
         self.cfg = Config(
-            config_config={"update_from_env": False},
             **dict({"disabled": False}, **self.defaults),
         )
         self.__app__: Application | None = None

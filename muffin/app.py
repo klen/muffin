@@ -64,8 +64,8 @@ class Application(BaseApp):
         self.plugins: dict[str, BasePlugin] = {}
 
         # Setup the configuration
-        self.cfg = Config(**self.defaults, config_config={"update_from_env": False})
-        options["CONFIG"] = self.cfg.update_from_modules(
+        self.cfg = Config(**self.defaults)
+        options["CONFIG"] = self.cfg.update_from_module(
             *cfg_mods,
             f"env:{CONFIG_ENV_VARIABLE}",
         )
